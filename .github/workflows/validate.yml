@@ -239,7 +239,9 @@ jobs:
             requested_parallelism="$group_count"
           fi
           # Keep placement out of the matrix: GitHub includes every matrix value in its check name.
-          if [ -z "${LINUX_LOCAL_PR_GROUPS:-}" ]; then
+          # LINUX_LOCAL_PR_GROUPS shapes pull_request placement (and the local
+          # cache seed). Every other event keeps the legacy runner target.
+          if [ -z "${LINUX_LOCAL_PR_GROUPS:-}" ] || { [ "$EVENT_NAME" != pull_request ] && [ "${LOCAL_SEED:-}" != true ]; }; then
             legacy_target="${LEGACY_TARGET:-github}"
             # A fork must not inherit the base repository's global runner setting.
             if [ "$EVENT_NAME" = pull_request ] && [ "${SAME_REPOSITORY_PR:-}" != true ]; then
