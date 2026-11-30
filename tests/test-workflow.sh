@@ -215,15 +215,18 @@ MOCK
   check_targets '{"checks":"github","swift-a":"github","swift-b":"github"}'
   PRIVATE_PR=false check_plan pull_request 3 "$grouped_contract" 3 3
   check_targets '{"checks":"github","swift-a":"github","swift-b":"github"}'
-  PRIVATE_PR=false check_plan merge_group 3 "$grouped_contract" 3 3
-  check_targets '{"checks":"github","swift-a":"github","swift-b":"github"}'
+  # The queue ignores the PR group list and keeps its legacy runner.
+  for private_pr in true false; do
+    PRIVATE_PR="$private_pr" check_plan merge_group 3 "$grouped_contract" 3 3
+    check_targets '{"checks":"blacksmith","swift-a":"blacksmith","swift-b":"blacksmith"}'
+  done
   check_plan pull_request 2 '{"groups":[{"name":"checks"},{"name":"CHECKS"}]}' 2 2
   jq -e 'length == 1 and (to_entries | all(.value == "github"))' <<<"$(sed -n 's/^group_targets=//p' "$plan_fixture/outputs")" >/dev/null || fail "case collision inherited a local target"
   check_plan pull_request 3 '{}' 1 1
   check_targets '{"all":"github"}'
   for local_seed in true false; do
     PRIVATE_PR=false LOCAL_SEED="$local_seed" check_plan workflow_dispatch 3 "$grouped_contract" 1 1
-    if [ "$local_seed" = true ]; then check_targets '{"all":"local"}'; else check_targets '{"all":"github"}'; fi
+    if [ "$local_seed" = true ]; then check_targets '{"all":"local"}'; else check_targets '{"all":"blacksmith"}'; fi
   done
   for bad_groups in 'checks' '"checks"' '[""]' '[1]' '["*"]'; do
     : >"$plan_fixture/outputs"
