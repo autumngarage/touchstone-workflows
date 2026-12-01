@@ -507,6 +507,19 @@ jobs:
             ${{ steps.swift-cache.outputs.prefix }}
             ${{ steps.swift-cache.outputs.fallback }}
 
+      # A Rust consumer opts in with the repository variable RUST_BUILD_CACHE=true. Only a run on the default
+      # branch saves; pull requests and the merge queue restore what it saved, so a change under review can
+      # never write a cache that main or another candidate reads. The cache is per validation group, keyed
+      # on Cargo.lock, the runner's rustc and the consumer's toolchain pin files.
+      - name: Rust build cache
+        if: vars.RUST_BUILD_CACHE == 'true' && runner.os == 'Linux' && runner.environment == 'github-hosted' && hashFiles('Cargo.lock') != ''
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ". -> ${{ vars.RUST_BUILD_CACHE_TARGET || 'target' }}"
+          shared-key: validate-${{ matrix.group }}
+          key: ${{ hashFiles('**/rust-toolchain-pins.sh', '**/rust-toolchain.toml', '**/rust-toolchain') }}
+          save-if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+
       - name: Run declared validation
         env:
           # Empty for the serial run (cache seeds, engines without a groups
