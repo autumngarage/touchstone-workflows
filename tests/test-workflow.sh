@@ -649,6 +649,7 @@ if [ "${TOUCHSTONE_CONTRACT_SELF_TEST:-0}" != 1 ]; then
   npm ci --prefix "$repo_root/runner/status-issuer" --ignore-scripts --no-audit --no-fund
   npm test --prefix "$repo_root/runner/status-issuer"
   python3 "$repo_root/tests/test-swift-cache.py"
+  python3 "$repo_root/tests/test-rust-cache.py"
 fi
 
 if grep -Eq 'tests/test-\*\.sh|(^|[^[:alnum:]_-])(npm|pip|uv|brew|apt-get)([^[:alnum:]_-]|$)' "$workflow"; then

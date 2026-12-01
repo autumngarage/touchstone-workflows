@@ -127,6 +127,26 @@ checkout. Lazy fetches can offset the initial transfer reduction; measure a
 complete ordinary validation, not just checkout. Adopting the reviewed
 workflow pin and the consumer setting is a separate normal rollout.
 
+## Rust build cache
+
+A Rust consumer opts in with the repository variable `RUST_BUILD_CACHE=true`.
+It applies to GitHub-hosted Linux runners with a checked-in `Cargo.lock`, and
+runs [Swatinem/rust-cache](https://github.com/Swatinem/rust-cache) (pinned by
+commit) before the declared validation. Set `RUST_BUILD_CACHE_TARGET` to the
+cargo target directory relative to the checkout when it is not `target`.
+
+Only a run on the default branch saves: pull requests and the merge queue
+restore what it saved, so a change under review cannot write a cache that main
+or another candidate reads. Seed it the same way as the Swift cache, by calling
+this workflow on default-branch pushes. The cache is per validation group, keyed
+on `Cargo.lock`, the runner's `rustc` and any `rust-toolchain-pins.sh`,
+`rust-toolchain.toml` or `rust-toolchain` file, so a toolchain move starts a
+new cache. The declared validation always runs, including on an exact hit. It
+is the generic Actions cache, free within the repository's 10 GB, and needs no
+cloud credentials. The action drops the workspace's own crates from the saved
+target directory, so a cache holds dependencies. It needs `cargo` on the
+runner, which the GitHub-hosted image has; other runners run without it.
+
 ## Swift build caches
 
 Consumers can opt into the validation workflow's SwiftPM cache with the
