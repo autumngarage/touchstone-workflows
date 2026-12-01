@@ -481,9 +481,13 @@ jobs:
             exit 0
           fi
           toolchain="$(swift --version | sha256sum | cut -d ' ' -f 1)"
-          prefix="swiftpm-build-v1-${CACHE_OS}-${CACHE_ARCH}-${toolchain}-${CACHE_GRAPH}-"
-          printf 'enabled=true\ntoolchain=%s\nprefix=%s\nkey=%s%s\n' \
-            "$toolchain" "$prefix" "$prefix" "$CACHE_REVISION" >>"$GITHUB_OUTPUT"
+          # The fallback is any graph's cache for this platform and compiler:
+          # after a declaration change it still holds every unchanged module's
+          # build products, and SwiftPM rebuilds what the change reaches.
+          fallback="swiftpm-build-v1-${CACHE_OS}-${CACHE_ARCH}-${toolchain}-"
+          prefix="${fallback}${CACHE_GRAPH}-"
+          printf 'enabled=true\ntoolchain=%s\nprefix=%s\nfallback=%s\nkey=%s%s\n' \
+            "$toolchain" "$prefix" "$fallback" "$prefix" "$CACHE_REVISION" >>"$GITHUB_OUTPUT"
           save=false
           if [ -n "$CACHE_DEFAULT_BRANCH" ] && [ "$CACHE_REF" = "refs/heads/$CACHE_DEFAULT_BRANCH" ]; then
             case "$CACHE_EVENT" in
@@ -499,7 +503,9 @@ jobs:
         with:
           path: .build
           key: ${{ steps.swift-cache.outputs.key }}
-          restore-keys: ${{ steps.swift-cache.outputs.prefix }}
+          restore-keys: |
+            ${{ steps.swift-cache.outputs.prefix }}
+            ${{ steps.swift-cache.outputs.fallback }}
 
       - name: Run declared validation
         env:

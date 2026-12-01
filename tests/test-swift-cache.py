@@ -44,7 +44,9 @@ assert key["env"]["CACHE_DEFAULT_BRANCH"] == "${{ github.event.repository.defaul
 assert cache["if"] == check["if"] == "steps.swift-cache.outputs.enabled == 'true'"
 # AUT-3412: the retired Linux fleet's job-image cache is gone with it.
 assert not any(s.get("id") == "runner-swift-cache" or s.get("name") == "Record the Swift build cache key" for s in steps)
-assert cache["with"] == {"path": ".build", "key": "${{ steps.swift-cache.outputs.key }}", "restore-keys": "${{ steps.swift-cache.outputs.prefix }}"}
+# Same graph first, then any graph of the same platform and toolchain.
+assert cache["with"] == {"path": ".build", "key": "${{ steps.swift-cache.outputs.key }}",
+                         "restore-keys": "${{ steps.swift-cache.outputs.prefix }}\n${{ steps.swift-cache.outputs.fallback }}\n"}
 assert check["env"] == {"EXPECTED_TOOLCHAIN": "${{ steps.swift-cache.outputs.toolchain }}"}
 assert steps.index(fetch) < steps.index(prepare) < steps.index(key) < steps.index(cache) < steps.index(validate) < steps.index(check) < steps.index(save)
 assert "if" not in validate, "a cache hit must never skip validation"
@@ -102,6 +104,9 @@ with tempfile.TemporaryDirectory() as temporary:
     assert baseline["enabled"] == "true"
     assert baseline["prefix"] == newer["prefix"] and baseline["key"] != newer["key"]
     assert baseline["key"] == baseline["prefix"] + "head-a"
+    assert baseline["prefix"] == baseline["fallback"] + "graph-a-"
+    assert baseline["fallback"] == "swiftpm-build-v1-Linux-ARM64-" + baseline["toolchain"] + "-"
+    assert identify(CACHE_GRAPH="graph-b")["fallback"] == baseline["fallback"], "a new graph restores the old one"
     assert baseline["save"] == "true"
     for event, configured in (
         ("pull_request", "checks-b,checks"),
@@ -133,6 +138,8 @@ with tempfile.TemporaryDirectory() as temporary:
         assert selected["save"] == "false" and selected["enabled"] == "true", change
     for change in ({"CACHE_GRAPH": "graph-b"}, {"CACHE_ARCH": "X64"}, {"CACHE_OS": "Other"}, {"TEST_SWIFT_VERSION": "Swift 6.4"}):
         assert identify(**change)["prefix"] != baseline["prefix"], change
+    for change in ({"CACHE_ARCH": "X64"}, {"CACHE_OS": "Other"}, {"TEST_SWIFT_VERSION": "Swift 6.4"}):
+        assert identify(**change)["fallback"] != baseline["fallback"], change
     subprocess.run(["bash", "-c", check["run"]], env=dict(env, EXPECTED_TOOLCHAIN=baseline["toolchain"]), check=True)
     changed = subprocess.run(["bash", "-c", check["run"]], env=dict(env, EXPECTED_TOOLCHAIN=baseline["toolchain"], TEST_SWIFT_VERSION="Swift 6.4"), capture_output=True, text=True)
     assert changed.returncode != 0 and "retain the prepared" in changed.stderr

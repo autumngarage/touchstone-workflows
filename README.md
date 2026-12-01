@@ -148,7 +148,9 @@ named groups and always retain their existing cache behavior.
 
 The workflow owns the cache key and its inputs. It separates platform,
 architecture, toolchain and dependency/build declarations, with a compatible
-restore prefix across revisions. Cached `.build` output accelerates compilation;
+restore prefix across revisions. When no cache has the current declarations,
+it restores the newest cache of the same platform, architecture and toolchain,
+so a declaration change rebuilds only what it reaches. Cached `.build` output accelerates compilation;
 the declared validation command always runs, including on an exact cache hit.
 No runner volume or writable cache is shared between job containers.
 
