@@ -354,11 +354,11 @@ assert_active_line "$workflow" 'max-parallel: ${{ fromJSON(needs.plan.outputs.ma
 # shellcheck disable=SC2016
 assert_active_line "$workflow" 'VALIDATION_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}' 'trusted declaration base'
 # shellcheck disable=SC2016
-assert_active_line_count "$workflow" 2 'pull_request | merge_group) selection_args+=(--event "$VALIDATION_EVENT") ;;' 'preparation and execution pass the admitted event'
+assert_active_line "$workflow" 'pull_request | merge_group) selection_args+=(--event "$VALIDATION_EVENT") ;;' 'validation passes the admitted event'
 # shellcheck disable=SC2016
 assert_active_line "$workflow" 'validation_event: ${{ steps.plan.outputs.validation_event }}' 'admitted event output'
 # shellcheck disable=SC2016
-assert_active_line_count "$workflow" 2 'VALIDATION_EVENT: ${{ needs.plan.outputs.validation_event }}' 'preparation and execution event binding'
+assert_active_line "$workflow" 'VALIDATION_EVENT: ${{ needs.plan.outputs.validation_event }}' 'validation event binding'
 
 # AUT-3412: candidate code never runs where a persistent host could keep what
 # it leaves. The one self-hosted target is the linux-ephemeral fleet, whose
@@ -483,11 +483,10 @@ printf '%s\n' "$blacksmith_input" | grep -Fxq '        type: boolean' \
   || fail "Blacksmith trial must be a boolean input"
 printf '%s\n' "$blacksmith_input" | grep -Fxq '        default: false' \
   || fail "Blacksmith trial must remain opt-in"
-# AUT-2821: only Swift-cache consumers get a cold-build allowance. Non-Swift
-# validation retains 30 minutes; explicit seed input wins.
+# Validation retains 30 minutes; an explicit caller input wins.
 # shellcheck disable=SC2016
 assert_active_line "$workflow" \
-  "timeout-minutes: \${{ inputs.timeout_minutes || (vars.SWIFT_BUILD_CACHE == 'true' && 60 || 30) }}" \
+  "timeout-minutes: \${{ inputs.timeout_minutes || 30 }}" \
   "validate job timeout"
 assert_active_line "$workflow" 'timeout_minutes:' "validate timeout input"
 [ "$(sed -n '/^  workflow_call:/,/^  pull_request:/p' "$workflow" | grep -c '^        default: 30$')" -eq 1 ] \
@@ -632,11 +631,10 @@ assert_count 3 'touchstone_sha256="[0-9a-f]{64}"'
 assert_count 3 'raw\.githubusercontent\.com/autumngarage/touchstone/'
 assert_count 5 'sha256sum --check --strict'
 assert_count 2 'touchstone-run\.sh" validate'
-assert_count 1 'touchstone-run\.sh" prepare'
 # The workflow must pass the runner-provided variable literally.
 # shellcheck disable=SC2016
-assert_count 3 '--project "\$GITHUB_WORKSPACE"'
-assert_count 3 '--json'
+assert_count 2 '--project "\$GITHUB_WORKSPACE"'
+assert_count 2 '--json'
 # The merge queue tests a temporary merge commit; a required check that does
 # not report there ejects every queue entry.
 assert_count 1 '^  merge_group:'
@@ -648,7 +646,7 @@ if [ "${TOUCHSTONE_CONTRACT_SELF_TEST:-0}" != 1 ]; then
   PYTHONDONTWRITEBYTECODE=1 python3 "$repo_root/tests/test-status-credential.py"
   npm ci --prefix "$repo_root/runner/status-issuer" --ignore-scripts --no-audit --no-fund
   npm test --prefix "$repo_root/runner/status-issuer"
-  python3 "$repo_root/tests/test-swift-cache.py"
+  python3 "$repo_root/tests/test-validate-plan.py"
   python3 "$repo_root/tests/test-rust-cache.py"
 fi
 

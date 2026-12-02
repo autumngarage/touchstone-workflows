@@ -137,7 +137,7 @@ cargo target directory relative to the checkout when it is not `target`.
 
 Only a run on the default branch saves: pull requests and the merge queue
 restore what it saved, so a change under review cannot write a cache that main
-or another candidate reads. Seed it the same way as the Swift cache, by calling
+or another candidate reads. Seed it by calling
 this workflow on default-branch pushes. The cache is per validation group, keyed
 on `Cargo.lock`, the runner's `rustc` and any `rust-toolchain-pins.sh`,
 `rust-toolchain.toml` or `rust-toolchain` file, so a toolchain move starts a
@@ -147,38 +147,13 @@ cloud credentials. The action drops the workspace's own crates from the saved
 target directory, so a cache holds dependencies. It needs `cargo` on the
 runner, which the GitHub-hosted image has; other runners run without it.
 
-## Swift build caches
-
-Consumers can opt into the validation workflow's SwiftPM cache with the
-repository variable `SWIFT_BUILD_CACHE=true`. It applies to Linux runners with
-a checked-in `Package.resolved`. Declared setup runs before fingerprinting the
-toolchain and restoring its cache, so it can select or install a compiler.
-Installers must expose their selected path to later Actions steps. Setup must
-be idempotent: ordinary validation runs it again and must retain the prepared
-compiler; a later change fails before cache save. Without Swift after
-preparation, validation runs normally without a cache. Non-cache consumers
-retain their single ordinary setup run.
-
-Set the optional repository variable `SWIFT_BUILD_CACHE_SKIP_GROUPS` to a
-comma-separated list of exact, case-sensitive group names, without spaces,
-for groups that do not consume SwiftPM build output. Their declared setup
-and validation still run. An unset or unmatched value keeps existing cache
-behavior. Serial runs, including default-branch cache producers, are not
-named groups and always retain their existing cache behavior.
-
-The workflow owns the cache key and its inputs. It separates platform,
-architecture, toolchain and dependency/build declarations, with a compatible
-restore prefix across revisions. When no cache has the current declarations,
-it restores the newest cache of the same platform, architecture and toolchain,
-so a declaration change rebuilds only what it reaches. Cached `.build` output accelerates compilation;
-the declared validation command always runs, including on an exact cache hit.
-No runner volume or writable cache is shared between job containers.
+## Build cache producers
 
 A consumer must also invoke this pinned workflow through `workflow_call` on
-default-branch pushes to produce reusable default-branch caches. PR-only caches
+default-branch pushes to produce reusable default-branch caches (the Rust build cache above). PR-only caches
 are confined to their merge refs and do not seed other PRs, so required PR and
 merge-group runs only restore. Successful default-branch pushes and manual
-runs save after validation and the toolchain check; exact cache hits need no
+runs save after validation; exact cache hits need no
 upload. Existing candidate caches can still restore within their GitHub scope.
 The producer uses
 the same validator, so it cannot drift into a second validation implementation.
@@ -192,17 +167,10 @@ as well. The option affects only the schedule event; seed coalescing, pull
 request replacement and merge-queue validation retain their existing keys.
 The two roles may then overlap, so peak runner demand can increase.
 
-Validation keeps a 30-minute limit for consumers without
-`SWIFT_BUILD_CACHE=true`. Swift-cache consumers get 60 minutes: the
-measured two-CPU cold build took 20 minutes before tests, so a 30-minute limit
-cancelled useful work and forced the next attempt to rebuild it. This is a
-ceiling, not a target; backend/concurrency fixes and compatible caches still
-reduce the work. Every validation command and spending guard remains in force.
-
-A reusable-workflow caller may explicitly pass `timeout_minutes`, which takes
-precedence; its existing default remains 30. Cache producers already passing
-60 retain that limit. Required PR, push and merge-queue workflows have no
-caller input and select the limit from their Swift-cache setting.
+Validation keeps a 30-minute limit. A reusable-workflow caller may explicitly
+pass `timeout_minutes`, which takes precedence; its default is 30. Required PR,
+push and merge-queue workflows have no caller input and always use 30. Every
+validation command and spending guard remains in force.
 Consumer policy must adopt the reviewed workflow pin before this takes effect.
 
 ## Runner
