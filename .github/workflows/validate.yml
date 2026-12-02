@@ -398,9 +398,7 @@ jobs:
     # queue-only runner no pull request can take. Set it only once every
     # runner of the group advertises that label.
     runs-on: ${{ needs.plan.outputs.local_merge_attempt == github.run_attempt && needs.plan.outputs.local_merge_group && needs.plan.outputs.local_merge_group == matrix.name && fromJSON(needs.plan.outputs.local_merge_labels) || github.run_attempt == 1 && needs.plan.outputs.github_overflow_group && needs.plan.outputs.github_overflow_group == matrix.name && 'ubuntu-latest' || needs.plan.outputs.github_arm_group && needs.plan.outputs.github_arm_group == matrix.name && 'ubuntu-24.04-arm' || fromJSON('{"local":["self-hosted","linux-ephemeral"],"local-x64":["self-hosted","linux-ephemeral","linux-x64"],"local-shared":["self-hosted","linux-ephemeral","linux-ephemeral-shared"],"local-x64-shared":["self-hosted","linux-ephemeral","linux-x64","linux-ephemeral-shared"],"blacksmith":"blacksmith-4vcpu-ubuntu-2404","github":"ubuntu-latest","blacksmith-shared":"blacksmith-4vcpu-ubuntu-2404","github-shared":"ubuntu-latest"}')[format('{0}{1}', fromJSON(needs.plan.outputs.group_targets)[matrix.name], github.event_name != 'merge_group' && vars.LINUX_QUEUE_PRIORITY == 'true' && '-shared' || '')] }}
-    # Cloud Swift builds can spend 20 minutes compiling before tests. Allow a
-    # bounded cold run; non-Swift jobs retain 30 minutes.
-    timeout-minutes: ${{ inputs.timeout_minutes || (vars.SWIFT_BUILD_CACHE == 'true' && 60 || 30) }}
+    timeout-minutes: ${{ inputs.timeout_minutes || 30 }}
     strategy:
       # Once a queue candidate fails, its other shards cannot make it valid.
       # Release those slots; the always-running aggregate still fails closed.
@@ -434,79 +432,6 @@ jobs:
             --output "$validator"
           printf '%s  %s\n' "$touchstone_sha256" "$validator" | sha256sum --check --strict
 
-      - name: Prepare declared validation setup
-        if: vars.SWIFT_BUILD_CACHE == 'true' && runner.os == 'Linux' && hashFiles('Package.resolved') != ''
-        env:
-          VALIDATION_GROUP: ${{ matrix.group }}
-          VALIDATION_EVENT: ${{ needs.plan.outputs.validation_event }}
-        run: |
-          set -euo pipefail
-          selection_args=()
-          if [ -n "$VALIDATION_GROUP" ]; then
-            selection_args+=(--group "$VALIDATION_GROUP")
-          fi
-          case "${VALIDATION_EVENT:-}" in
-            pull_request | merge_group) selection_args+=(--event "$VALIDATION_EVENT") ;;
-          esac
-          bash "$RUNNER_TEMP/touchstone-run.sh" prepare \
-            --project "$GITHUB_WORKSPACE" \
-            ${selection_args[@]+"${selection_args[@]}"} \
-            --json
-
-      - name: Identify optional Swift build cache
-        id: swift-cache
-        if: vars.SWIFT_BUILD_CACHE == 'true' && runner.os == 'Linux' && hashFiles('Package.resolved') != ''
-        env:
-          CACHE_SKIP_GROUPS: ${{ vars.SWIFT_BUILD_CACHE_SKIP_GROUPS }}
-          VALIDATION_GROUP: ${{ matrix.group }}
-          CACHE_OS: ${{ runner.os }}
-          CACHE_ARCH: ${{ runner.arch }}
-          CACHE_GRAPH: ${{ hashFiles('**/Package.swift', '**/Package.resolved', '.swift-version', '.touchstone.toml', 'scripts/ci-setup-swift.sh', 'scripts/swift-check.sh') }}
-          CACHE_REVISION: ${{ github.sha }}
-          CACHE_EVENT: ${{ github.event_name }}
-          CACHE_REF: ${{ github.ref }}
-          CACHE_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          set -euo pipefail
-          if [ -n "${VALIDATION_GROUP:-}" ]; then
-            case ",${CACHE_SKIP_GROUPS:-}," in
-              *,"$VALIDATION_GROUP",*)
-                echo "Swift cache skipped for validation group $VALIDATION_GROUP."
-                exit 0
-                ;;
-            esac
-          fi
-          if ! command -v swift >/dev/null 2>&1; then
-            echo "Swift cache skipped: declared setup left no Swift toolchain."
-            exit 0
-          fi
-          toolchain="$(swift --version | sha256sum | cut -d ' ' -f 1)"
-          # The fallback is any graph's cache for this platform and compiler:
-          # after a declaration change it still holds every unchanged module's
-          # build products, and SwiftPM rebuilds what the change reaches.
-          fallback="swiftpm-build-v1-${CACHE_OS}-${CACHE_ARCH}-${toolchain}-"
-          prefix="${fallback}${CACHE_GRAPH}-"
-          printf 'enabled=true\ntoolchain=%s\nprefix=%s\nfallback=%s\nkey=%s%s\n' \
-            "$toolchain" "$prefix" "$fallback" "$prefix" "$CACHE_REVISION" >>"$GITHUB_OUTPUT"
-          save=false
-          if [ -n "$CACHE_DEFAULT_BRANCH" ] && [ "$CACHE_REF" = "refs/heads/$CACHE_DEFAULT_BRANCH" ]; then
-            case "$CACHE_EVENT" in
-              push|workflow_dispatch) save=true ;;
-            esac
-          fi
-          printf 'save=%s\n' "$save" >>"$GITHUB_OUTPUT"
-
-      - name: Restore Swift build cache
-        id: restore-swift-cache
-        if: steps.swift-cache.outputs.enabled == 'true'
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: .build
-          key: ${{ steps.swift-cache.outputs.key }}
-          restore-keys: |
-            ${{ steps.swift-cache.outputs.prefix }}
-            ${{ steps.swift-cache.outputs.fallback }}
-
       # A Rust consumer opts in with the repository variable RUST_BUILD_CACHE=true. Only a run on the default
       # branch saves; pull requests and the merge queue restore what it saved, so a change under review can
       # never write a cache that main or another candidate reads. The cache is per validation group, keyed
@@ -526,8 +451,6 @@ jobs:
           # inventory); otherwise this shard's declared group name.
           VALIDATION_GROUP: ${{ matrix.group }}
           VALIDATION_EVENT: ${{ needs.plan.outputs.validation_event }}
-          TOUCHSTONE_SWIFT_CACHE_KEY: ${{ steps.swift-cache.outputs.key }}
-          TOUCHSTONE_SWIFT_CACHE_RESTORED_KEY: ${{ steps.restore-swift-cache.outputs.cache-matched-key }}
         run: |
           set -euo pipefail
           touchstone_sha256="27d1780d8c81f1817f493890e548a22f810016fdfd99125fa951ea9d5a007bc5"
@@ -544,25 +467,6 @@ jobs:
             --project "$GITHUB_WORKSPACE" \
             ${selection_args[@]+"${selection_args[@]}"} \
             --json
-
-      - name: Verify cached toolchain stayed in force
-        if: steps.swift-cache.outputs.enabled == 'true'
-        env:
-          EXPECTED_TOOLCHAIN: ${{ steps.swift-cache.outputs.toolchain }}
-        run: |
-          set -euo pipefail
-          actual="$(swift --version | sha256sum | cut -d ' ' -f 1)"
-          if [ "$actual" != "$EXPECTED_TOOLCHAIN" ]; then
-            echo "SWIFT_BUILD_CACHE requires validation to retain the prepared Swift toolchain." >&2
-            exit 1
-          fi
-
-      - name: Save default-branch Swift build cache
-        if: success() && matrix.group == '' && steps.swift-cache.outputs.save == 'true' && steps.restore-swift-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: .build
-          key: ${{ steps.swift-cache.outputs.key }}
 
   validate:
     # The required check. Reports success only when the plan and every
