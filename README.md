@@ -521,24 +521,42 @@ To update, change the tag and digest of the `FROM` line in `runner/Dockerfile`
 that merges, update each host. The Mac steps are for 2.339.1; take another
 release's version and `osx-arm64` SHA-256 from its release notes.
 
-**Mac pool and `ci-studio`.** From a checkout of the merged `main`, when
-`status` shows no busy runner and `ci-studio` is idle:
+**Mac pool and `ci-studio`.** Work from a checkout of the merged `main`. The
+pasted lines do not stop by themselves when one fails, so run one block at a
+time and stop at the first error.
+
+First download, check and unpack the new runner. This stops nothing:
 
 ```bash
-daemon=/Library/LaunchDaemons/com.autumngarage.macos-pool-runner.plist
-sudo cp "$daemon" /var/root/pool.plist.before   # holds SLOTS and the other settings
-sudo bash runner/macos-runner.sh uninstall-daemon
-agent="$(sudo cat /Users/ci/actions-runner/.service)"
-sudo launchctl bootout "gui/$(id -u ci)" "$agent"
-
 sudo -u ci -H env V=2.339.1 \
   SHA=7858ee3f0b31047857e4d2a5ab1858ac57dc585152033cc3c806434376826962 bash -euc '
   cd ~
   curl -fsSLo runner.tar.gz "https://github.com/actions/runner/releases/download/v$V/actions-runner-osx-arm64-$V.tar.gz"
   echo "$SHA  runner.tar.gz" | shasum -a 256 -c -
+  rm -rf actions-runner.new
   mkdir actions-runner.new
   tar -xzf runner.tar.gz -C actions-runner.new
-  cd actions-runner
+  rm runner.tar.gz
+'
+```
+
+Then, when `status` shows no busy runner and `ci-studio` is idle, stop both
+services. The copy of the daemon's plist keeps `SLOTS` and the other settings:
+
+```bash
+sudo bash runner/macos-runner.sh status
+daemon=/Library/LaunchDaemons/com.autumngarage.macos-pool-runner.plist
+sudo cp "$daemon" /var/root/pool.plist.before
+agent="$(sudo cat /Users/ci/actions-runner/.service)"
+sudo bash runner/macos-runner.sh uninstall-daemon
+sudo launchctl bootout "gui/$(id -u ci)" "$agent"
+```
+
+Swap the new files in:
+
+```bash
+sudo -u ci -H bash -euc '
+  cd ~/actions-runner
   for f in .runner .runner_migrated .credentials .credentials_rsaparams .env .path .service svc.sh runsvc.sh _work; do
     if [ -e "$f" ]; then mv "$f" ../actions-runner.new/; fi
   done
@@ -552,12 +570,17 @@ sudo -u ci -H env V=2.339.1 \
     mkdir $d
     if [ -d $d.old/_work ]; then mv $d.old/_work $d/; fi
   done
-  rm runner.tar.gz
 '
+```
 
+Start both again, with the settings in `/var/root/pool.plist.before`. These
+lines also bring the old runner back up if the swap never began; if it stopped
+partway, first go back as described below:
+
+```bash
 sudo launchctl bootstrap "gui/$(id -u ci)" "$agent"
 sudo MACOS_RUNNER_SLOTS=5 MACOS_RUNNER_QUEUE_SLOTS=1 MACOS_RUNNER_RESTART_AFTER=300 \
-  bash runner/macos-runner.sh install-daemon    # the values in pool.plist.before
+  bash runner/macos-runner.sh install-daemon
 sudo bash runner/macos-runner.sh status
 ```
 
@@ -581,7 +604,8 @@ again with the revert's commit.
 **A plain Linux host** (`ci-linux-01`: `/opt/hesperus-runner`, image
 `linux-ephemeral-runner:local`; `/opt/hesperus-validation-runner`, image
 `linux-ephemeral-runner:validation`). From a checkout of the merged `main`,
-for each of the two:
+for each of the two, one line at a time, stopping at the first error. The restart
+waits for running jobs:
 
 ```bash
 dir=/opt/hesperus-runner image=linux-ephemeral-runner:local unit=hesperus-runner
@@ -590,7 +614,7 @@ sudo docker tag "$image" "$image-before"
 sudo install -m 755 runner/{Dockerfile,job-entry.sh,linux-runner.sh,jit.sh,queue.sh} "$dir/"
 git rev-parse HEAD | sudo tee "$dir/SOURCE_COMMIT"
 sudo env LINUX_RUNNER_IMAGE="$image" bash "$dir/linux-runner.sh" build
-sudo systemctl restart "$unit"    # waits for running jobs
+sudo systemctl restart "$unit"
 ```
 
 To go back, copy `$dir.before/.` over `$dir`, tag `$image-before` as `$image`,
