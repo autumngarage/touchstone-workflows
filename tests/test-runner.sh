@@ -99,6 +99,13 @@ case "$1" in
   image)
     [ ! -f "$FAKE_STATE/no-image" ] || exit 1
     ;;
+  # What the runner printed: a job on every run, or only on the one named.
+  logs)
+    runs="$(grep -c run "$FAKE_STATE/started")"
+    if [ -f "$FAKE_STATE/had-job" ] || [ "$runs" = "${FAKE_JOB_ON_RUN:-}" ]; then
+      echo '2026-12-25 00:00:00Z: Running job: validate'
+    fi
+    ;;
   run)
     # What the container reads on stdin, where the configuration must arrive.
     case " $* " in *" -i "*) printf 'docker-stdin %s\n' "$(cat)" >>"$FAKE_CALLS" ;; esac
@@ -268,6 +275,7 @@ runner() {
     LINUX_RUNNER_STATE_DIR="${STATE_DIR-$tmp/state}" LINUX_RUNNER_SLOTS="${SLOTS:-1}" \
     LINUX_RUNNER_QUEUE_SLOTS="${QUEUE_SLOTS:-}" \
     LINUX_RUNNER_MAX_JOBS="${JOBS:-1}" FAKE_DOCKER_RC="${DOCKER_RC:-0}" \
+    FAKE_JOB_ON_RUN="${JOB_ON_RUN:-}" RUNNER_QUICK_EXIT_SECONDS="${QUICK_EXIT_SECONDS:-}" \
     LINUX_RUNNER_ENGINE="${ENGINE:-docker}" LINUX_RUNNER_TOKEN_FILE="${TOKEN_FILE:-}" \
     LINUX_RUNNER_DAEMON_DIR="$tmp/daemons" FAKE_HOME="$tmp/home" \
     LINUX_RUNNER_NEWSYSLOG_DIR="$tmp/newsyslog" FAKE_REAL_SLEEP_FOR=4242 \
@@ -321,6 +329,29 @@ has '-X DELETE orgs/autumngarage/actions/runners/4242' "cleanup"
 has 'docker rm -f -v linux-ephemeral-testhost-1-' "the finished job's container and its anonymous volumes are removed"
 [ -z "$(ls "$tmp/state")" ] || fail "a finished slot left state behind: $(ls "$tmp/state")"
 ok "the registration is forgotten and the slot's state removed after the job"
+echo "==> quick exits without a job back off, up to 15 minutes, and name the likely cause"
+waits() { sed -n 's/.*waiting \([0-9]*\)s before the next registration.*/\1/p' "$tmp/out" | tr '\n' ' '; }
+JOBS=8 runner run
+[ "$(waits)" = '15 30 60 120 240 480 900 900 ' ] || fail "quick exits waited '$(waits)': $(cat "$tmp/out")"
+[ "$(grep -c 'likely cause is an outdated' "$tmp/out")" -eq 6 ] \
+  || fail "the cause is named from the third quick exit on: $(cat "$tmp/out")"
+[ "$(grep -c '^sleep 15$' "$tmp/calls")" -ge 1 ] || fail "nothing slept: $(cat "$tmp/calls")"
+ok "each quick exit doubles the wait, and the third says the runner is probably outdated"
+JOBS=4 JOB_ON_RUN=3 runner run
+[ "$(waits)" = '15 30 15 ' ] || fail "a job did not reset the wait: '$(waits)': $(cat "$tmp/out")"
+FLAGS=had-job JOBS=2 runner run
+[ -z "$(waits)" ] || fail "a runner that had a job waited: $(cat "$tmp/out")"
+QUICK_EXIT_SECONDS=0 JOBS=2 runner run
+[ -z "$(waits)" ] || fail "a runner that lived long enough waited: $(cat "$tmp/out")"
+ok "a runner that had a job, or lived long enough, resets the wait"
+DOCKER_RC=7 QUICK_EXIT_SECONDS=0 runner run
+grep -Fq 'GitHub has deprecated this runner version (exit code 7)' "$tmp/out" \
+  || fail "exit code 7 was not reported: $(cat "$tmp/out")"
+has 'ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE=1 exec ./run.sh' "the runner is asked for the exit code"
+grep -Fxq 'export ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE=1' "$root/runner/job-entry.sh" \
+  || fail "a dind runner is not asked for the exit code"
+ok "a deprecated runner version is named for certain"
+
 echo "==> dind: a job that runs containers gets its own daemon and nothing of the host's"
 JOB_DOCKER=dind runner run
 [ "$rc" -eq 0 ] || fail "a dind run exited $rc: $(cat "$tmp/out")"

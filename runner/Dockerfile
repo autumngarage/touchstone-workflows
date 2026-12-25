@@ -16,9 +16,12 @@
 #     startup check launches its Electron app under (`xvfb-run -a electron`).
 # Rebuild it with `bash runner/linux-runner.sh build`.
 #
+# GitHub gives no job to a runner more than a few weeks behind the latest
+# release, so the base is moved forward often (README "Runner versions").
+#
 # Pinned: the base by digest, gh and Node by release checksums, and Swift by
 # release version and its release signing key. No floating installer executes.
-FROM ghcr.io/actions/actions-runner:2.337.0@sha256:e5496277be5d09bc968b3d64911b74e219ac4a3f2edce956a3ecf9271bea1ef4
+FROM ghcr.io/actions/actions-runner:2.339.1@sha256:c42d2486c3e48af611257202bf1616cceaa916d5b56d5a1c84a5a138d206e84f
 
 USER root
 ARG GH_VERSION=2.100.0

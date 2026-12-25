@@ -149,6 +149,14 @@ case "$1" in
     echo "${FAKE_RUNNING_POLLS:-1}" >"$(job "$label")"
     echo "${FAKE_JOB_RC:-0}" >"$(job "$label").rc"
     touch "$FAKE_STATE/ready-$label"
+    # The runner's job log, on every run or only on the one named.
+    echo run >>"$FAKE_STATE/runs"
+    runs="$(grep -c run "$FAKE_STATE/runs")"
+    if [ -f "$FAKE_STATE/had-job" ] || [ "$runs" = "${FAKE_JOB_ON_RUN:-}" ]; then
+      diag="$FAKE_HOME/actions-runner-pool-${label##*-}/_diag"
+      mkdir -p "$diag"
+      touch "$diag/Worker_20261225-00000$runs-utc.log"
+    fi
     ;;
   bootout)
     f="$(job "$2")"
@@ -309,6 +317,7 @@ runner() {
   set +e
   env -u GH_TOKEN PATH="$bin:$PATH" FAKE_CALLS="$tmp/calls" FAKE_STATE="$tmp/fake" FAKE_HOME="$home" \
     FAKE_RUNNING_POLLS="${POLLS:-1}" FAKE_JOB_RC="${JOB_RC:-0}" FAKE_SLOTS="${SLOTS:-1}" \
+    FAKE_JOB_ON_RUN="${JOB_ON_RUN:-}" RUNNER_QUICK_EXIT_SECONDS="${QUICK_EXIT_SECONDS:-}" \
     MACOS_RUNNER_STATE_DIR="$tmp/state" MACOS_RUNNER_TOKEN_FILE="${TOKEN_FILE:-$tmp/tok/token}" \
     MACOS_RUNNER_SLOTS="${SLOTS:-1}" MACOS_RUNNER_MAX_JOBS="${JOBS:-1}" \
     MACOS_RUNNER_QUEUE_SLOTS="${QUEUE_SLOTS:-0}" \
@@ -601,6 +610,26 @@ POLLS=0 JOB_RC=78 runner run
 has 'sleep 15' "a runner that dies at once"
 grep -Fq 'exited (78)' "$tmp/out" || fail "the runner's exit code was not logged: $(cat "$tmp/out")"
 ok "a runner that dies at once waits before the next registration"
+
+echo "==> quick exits without a job back off and name an outdated runner"
+waits() { sed -n 's/.*waiting \([0-9]*\)s before the next registration.*/\1/p' "$tmp/out" | tr '\n' ' '; }
+seed_home
+JOBS=4 runner run
+[ "$(waits)" = '15 30 60 120 ' ] || fail "quick exits waited '$(waits)': $(cat "$tmp/out")"
+grep -q 'likely cause is an outdated' "$tmp/out" || fail "the likely cause was not named: $(cat "$tmp/out")"
+has 'sleep 120' "the fourth quick exit"
+seed_home
+JOBS=4 JOB_ON_RUN=3 runner run
+[ "$(waits)" = '15 30 15 ' ] || fail "a job did not reset the wait: '$(waits)': $(cat "$tmp/out")"
+seed_home
+FLAGS=had-job JOBS=2 runner run
+[ -z "$(waits)" ] || fail "a runner that had a job waited: $(cat "$tmp/out")"
+JOB_RC=7 QUICK_EXIT_SECONDS=0 runner run
+grep -Fq 'GitHub has deprecated this runner version (exit code 7)' "$tmp/out" \
+  || fail "exit code 7 was not reported: $(cat "$tmp/out")"
+grep -Fq '<key>ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE</key><string>1</string>' \
+  "$tmp/fake/bootstrapped-${POOL_LABEL}-1.plist" || fail "the runner is not asked for the exit code"
+ok "quick exits back off, a job resets the wait, and exit code 7 is named"
 
 echo "==> it registers only into exactly one private runner group"
 for flag in no-group broad-group public-allowed public-repo empty-group; do
