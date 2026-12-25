@@ -352,7 +352,8 @@ trim_engine_disk() {
 
 run_slot() {
   local slot="$1" backoff="$BACKOFF_START" jobs=0
-  local gid name jit id err role started rc
+  local gid name jit id err role started rc lived had_job
+  local quick_exits=0 quick_wait="$BACKOFF_START" wait_for
   while :; do
     if [ -n "$MAX_JOBS" ] && [ "$jobs" -ge "$MAX_JOBS" ]; then
       return 0
@@ -399,17 +400,20 @@ run_slot() {
     else
       printf '%s\n' "$jit" | docker run --init -i --name "$name" \
         --memory "$MEMORY" --cpus "$CPUS" --pids-limit "$PIDS" --pull never \
-        "$IMAGE" bash -c 'IFS= read -r jit && exec ./run.sh --jitconfig "$jit"' || rc=$?
+        "$IMAGE" bash -c 'IFS= read -r jit && ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE=1 exec ./run.sh --jitconfig "$jit"' || rc=$?
     fi
+    lived=$(($(date +%s) - started))
+    # The listener prints this line when a job reaches it; job steps do not
+    # write to the container's output. Read before the container is removed.
+    had_job=no
+    if docker logs "$name" 2>&1 | grep 'Running job: ' >/dev/null; then had_job=yes; fi
     forget_runner "$id"
     docker rm -f -v "$name" >/dev/null 2>&1 || true
     trim_engine_disk "$slot"
     rm -f "$state_dir/slot-$slot"
     jobs=$((jobs + 1))
-    log "slot $slot: runner $name exited ($rc) after $(($(date +%s) - started))s"
-    # A container that dies at once (a missing image, a daemon that is down)
-    # would otherwise register and discard runners in a tight loop.
-    if [ "$rc" -ne 0 ] && [ $(($(date +%s) - started)) -lt 30 ] && engine_lost; then
+    log "slot $slot: runner $name exited ($rc) after ${lived}s"
+    if [ "$rc" -ne 0 ] && [ "$lived" -lt 30 ] && engine_lost; then
       # No job runs on an engine that is gone, so the supervisor stops at once. It exits
       # non-zero (cmd_run's end), so the daemon's KeepAlive {SuccessfulExit=false} starts it
       # again and its ensure_engine starts the VM.
@@ -418,13 +422,24 @@ run_slot() {
       kill -TERM "$supervisor" 2>/dev/null || true
       return 0
     fi
-    if [ "$rc" -ne 0 ] && [ $(($(date +%s) - started)) -lt 30 ]; then
-      log "slot $slot: the container failed immediately; retrying in ${backoff}s"
-      sleep "$backoff"
-      backoff=$((backoff * 2 > BACKOFF_MAX ? BACKOFF_MAX : backoff * 2))
-    else
-      backoff="$BACKOFF_START"
-    fi
+    backoff="$BACKOFF_START"
+    # A drain removes idle runners itself, which says nothing about them.
+    [ ! -e "$state_dir/draining" ] || continue
+    # A container that dies at once (a missing image, a runner GitHub gives no
+    # job) would otherwise register and discard runners in a tight loop.
+    note_runner_exit "$slot" "$rc" "$lived" "$had_job"
+    pause_unless_draining "$wait_for"
+  done
+}
+
+# pause_unless_draining SECONDS: a long wait must not hold a drain up, and the
+# stop signal reaches only the supervisor, so this looks for the marker.
+pause_unless_draining() {
+  local left="$1" step
+  while [ "$left" -gt 0 ] && [ ! -e "$state_dir/draining" ]; do
+    step=$((left > 15 ? 15 : left))
+    sleep "$step"
+    left=$((left - step))
   done
 }
 

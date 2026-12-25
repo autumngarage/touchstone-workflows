@@ -398,6 +398,12 @@ wait_for_job() {
   done
 }
 
+# The slot's newest job log, or nothing: the runner starts a Worker_<UTC
+# time>.log for each job it takes. The account lists it, not root.
+last_job_log() {
+  as_user ls "$(slot_dir "$1")/_diag" 2>/dev/null | grep '^Worker_' | tail -n 1 || true
+}
+
 # The job definition, private to root. KeepAlive is absent: the runner exits
 # after its one job, and the supervisor starts the next. The runner reads the
 # slot's .env itself but takes its jobs' PATH from its own environment, so the
@@ -425,6 +431,7 @@ write_job() { # plist label dir config
   <key>EnvironmentVariables</key>
   <dict>
     <key>ACTIONS_RUNNER_INPUT_JITCONFIG</key><string>$4</string>
+    <key>ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE</key><string>1</string>
   </dict>
 </dict>
 </plist>
@@ -434,7 +441,8 @@ EOF
 
 run_slot() {
   local slot="$1" backoff="$BACKOFF_START" jobs=0
-  local label plist gid name jit id role err started rc
+  local label plist gid name jit id role err started rc lived had_job last_job
+  local quick_exits=0 quick_wait="$BACKOFF_START" wait_for
   label="$(slot_label "$slot")"
   plist="$state_dir/slot-$slot.plist"
   while :; do
@@ -490,6 +498,7 @@ run_slot() {
       continue
     fi
     write_job "$plist" "$label" "$(slot_dir "$slot")" "$jit"
+    last_job="$(last_job_log "$slot")"
     started="$(date +%s)"
     rc=0
     launchctl bootstrap "gui/$uid" "$plist" || rc=$?
@@ -510,16 +519,15 @@ run_slot() {
     forget_runner "$id"
     rm -f "$state_dir/slot-$slot"
     jobs=$((jobs + 1))
-    log "slot $slot: runner $name exited (${rc:-unknown}) after $(($(date +%s) - started))s"
-    # A runner that dies at once (a broken slot, a runner that cannot start)
+    lived=$(($(date +%s) - started))
+    log "slot $slot: runner $name exited (${rc:-unknown}) after ${lived}s"
+    had_job=no
+    [ "$(last_job_log "$slot")" = "$last_job" ] || had_job=yes
+    backoff="$BACKOFF_START"
+    # A runner that dies at once (a broken slot, a runner GitHub gives no job)
     # would otherwise register and discard runners in a tight loop.
-    if [ "${rc:-1}" != 0 ] && [ $(($(date +%s) - started)) -lt 30 ]; then
-      log "slot $slot: the runner failed immediately; retrying in ${backoff}s"
-      sleep "$backoff"
-      backoff=$((backoff * 2 > BACKOFF_MAX ? BACKOFF_MAX : backoff * 2))
-    else
-      backoff="$BACKOFF_START"
-    fi
+    note_runner_exit "$slot" "${rc:-unknown}" "$lived" "$had_job"
+    [ "$wait_for" -eq 0 ] || sleep "$wait_for"
   done
 }
 

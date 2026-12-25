@@ -99,6 +99,38 @@ replace_service() {
   done
 }
 
+# A runner that exits this soon after it starts, without having had a job, is a
+# quick exit: GitHub gives no job to a runner version it has deprecated, which
+# registers, exits and registers again until the organization's API quota is
+# gone.
+QUICK_EXIT_SECONDS="${RUNNER_QUICK_EXIT_SECONDS:-60}"
+QUICK_EXIT_WAIT_MAX=900
+# The exit code of a deprecated runner, which it returns only when
+# ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE=1; without it, 0.
+DEPRECATED_EXIT_CODE=7
+
+# note_runner_exit SLOT EXIT_CODE SECONDS HAD_JOB(yes|no): how long the slot
+# waits before it registers again. The caller keeps quick_exits (0 at start)
+# and quick_wait (BACKOFF_START at start); this sets wait_for, 0 for no wait.
+note_runner_exit() {
+  local slot="$1" rc="$2" lived="$3" had_job="$4" cause=""
+  wait_for=0
+  if [ "$had_job" = yes ] || { [ "$rc" != "$DEPRECATED_EXIT_CODE" ] && [ "$lived" -ge "$QUICK_EXIT_SECONDS" ]; }; then
+    quick_exits=0
+    quick_wait="$BACKOFF_START"
+    return 0
+  fi
+  quick_exits=$((quick_exits + 1))
+  wait_for="$quick_wait"
+  quick_wait=$((quick_wait * 2 > QUICK_EXIT_WAIT_MAX ? QUICK_EXIT_WAIT_MAX : quick_wait * 2))
+  if [ "$rc" = "$DEPRECATED_EXIT_CODE" ]; then
+    cause=". GitHub has deprecated this runner version (exit code $rc): update actions/runner, README \"Runner versions\""
+  elif [ "$quick_exits" -ge 3 ]; then
+    cause=". $quick_exits quick exits in a row; the likely cause is an outdated actions/runner version, README \"Runner versions\""
+  fi
+  log "slot $slot: the runner exited ($rc) after ${lived}s without a job; waiting ${wait_for}s before the next registration$cause"
+}
+
 # A file's permission bits and owner. GNU stat first: on Linux `stat -f` means
 # --file-system and succeeds with the wrong answer, while BSD stat refuses -c.
 file_mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }

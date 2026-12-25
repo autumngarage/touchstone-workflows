@@ -502,3 +502,97 @@ no runner is registered into it. It restarts only when nobody is at
 the console, auto-login is configured for the account, and it has restarted
 fewer than twice in the last 24 hours; otherwise it logs why it is waiting.
 The default is 0: never restart.
+
+### Runner versions
+
+GitHub gives no job to a runner too far behind the latest
+[release](https://github.com/actions/runner/releases)
+([the rule](https://docs.github.com/en/actions/reference/runners/self-hosted-runners)).
+Such a runner registers, exits within seconds and registers again. Both
+supervisors therefore treat a runner that exits within 60 seconds without
+having had a job as a quick exit, and wait before that slot's next
+registration: 15 seconds, doubling to 15 minutes. A job, or a longer life,
+resets the wait. The log names an outdated version after the third quick exit,
+or at once when the runner exits with code 7
+(`ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE`).
+
+To update, change the tag and digest of the `FROM` line in `runner/Dockerfile`
+(the digest is the registry's `docker-content-digest` for the tag) and, after
+that merges, update each host. The Mac steps are for 2.339.1; take another
+release's version and `osx-arm64` SHA-256 from its release notes.
+
+**Mac pool and `ci-studio`.** From a checkout of the merged `main`, when
+`status` shows no busy runner and `ci-studio` is idle:
+
+```bash
+daemon=/Library/LaunchDaemons/com.autumngarage.macos-pool-runner.plist
+sudo cp "$daemon" /var/root/pool.plist.before   # holds SLOTS and the other settings
+sudo bash runner/macos-runner.sh uninstall-daemon
+agent="$(sudo cat /Users/ci/actions-runner/.service)"
+sudo launchctl bootout "gui/$(id -u ci)" "$agent"
+
+sudo -u ci -H env V=2.339.1 \
+  SHA=7858ee3f0b31047857e4d2a5ab1858ac57dc585152033cc3c806434376826962 bash -euc '
+  cd ~
+  curl -fsSLo runner.tar.gz "https://github.com/actions/runner/releases/download/v$V/actions-runner-osx-arm64-$V.tar.gz"
+  echo "$SHA  runner.tar.gz" | shasum -a 256 -c -
+  mkdir actions-runner.new
+  tar -xzf runner.tar.gz -C actions-runner.new
+  cd actions-runner
+  for f in .runner .runner_migrated .credentials .credentials_rsaparams .env .path .service svc.sh runsvc.sh _work; do
+    if [ -e "$f" ]; then mv "$f" ../actions-runner.new/; fi
+  done
+  cd ~
+  mv actions-runner actions-runner.old
+  mv actions-runner.new actions-runner
+  for n in 1 2 3 4 5; do
+    d=actions-runner-pool-$n
+    [ -d $d ] || continue
+    mv $d $d.old
+    mkdir $d
+    if [ -d $d.old/_work ]; then mv $d.old/_work $d/; fi
+  done
+  rm runner.tar.gz
+'
+
+sudo launchctl bootstrap "gui/$(id -u ci)" "$agent"
+sudo MACOS_RUNNER_SLOTS=5 MACOS_RUNNER_QUEUE_SLOTS=1 MACOS_RUNNER_RESTART_AFTER=300 \
+  bash runner/macos-runner.sh install-daemon    # the values in pool.plist.before
+sudo bash runner/macos-runner.sh status
+```
+
+Each slot copies the new files from `actions-runner` when it next starts. To go
+back: stop both services as above; as `ci`, move the saved files and `_work`
+back into `actions-runner.old`, swap it in for `actions-runner`, and do the same
+for each `actions-runner-pool-N.old`; then start both again. When jobs run,
+delete the `.old` directories. An old version gets no jobs, so go back only if
+the new one fails to start.
+
+**Studio Linux fleet.** The rebuild makes a new VM and image:
+
+```bash
+sudo -n linux-runner-admin update-code <merged commit, 40 characters>
+sudo -n linux-runner-admin rebuild
+```
+
+`update-code` only moves forward: to go back, revert on `main`, then run both
+again with the revert's commit.
+
+**A plain Linux host** (`ci-linux-01`: `/opt/hesperus-runner`, image
+`linux-ephemeral-runner:local`; `/opt/hesperus-validation-runner`, image
+`linux-ephemeral-runner:validation`). From a checkout of the merged `main`,
+for each of the two:
+
+```bash
+dir=/opt/hesperus-runner image=linux-ephemeral-runner:local unit=hesperus-runner
+sudo cp -a "$dir" "$dir.before"
+sudo docker tag "$image" "$image-before"
+sudo install -m 755 runner/{Dockerfile,job-entry.sh,linux-runner.sh,jit.sh,queue.sh} "$dir/"
+git rev-parse HEAD | sudo tee "$dir/SOURCE_COMMIT"
+sudo env LINUX_RUNNER_IMAGE="$image" bash "$dir/linux-runner.sh" build
+sudo systemctl restart "$unit"    # waits for running jobs
+```
+
+To go back, copy `$dir.before/.` over `$dir`, tag `$image-before` as `$image`,
+and restart the unit.
+

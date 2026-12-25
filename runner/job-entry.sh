@@ -33,5 +33,7 @@ fi
 # setpriv changes the user, not the environment: without these, git and the
 # runner look for root's home and fail with EACCES.
 export HOME=/home/runner USER=runner LOGNAME=runner
+# A deprecated runner then exits 7, which linux-runner.sh names in its log.
+export ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE=1
 cd /home/runner
 exec setpriv --reuid=runner --regid=runner --init-groups ./run.sh --jitconfig "$jit"
