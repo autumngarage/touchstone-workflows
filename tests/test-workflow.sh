@@ -2092,6 +2092,8 @@ if [ -z "${TOUCHSTONE_CONTRACT_SELF_TEST:-}" ]; then
   bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test-queue.sh" \
     || fail "runner queue demand check failed"
   # Which labels a local Linux job requires, by event and opt-in.
+  python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test-download-retry.py" \
+    || fail "download retry check failed"
   python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test-linux-labels.py" \
     || fail "Linux runner label selection check failed"
   # The single-use runner supervisor is validate's boundary for `local`.
