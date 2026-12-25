@@ -89,7 +89,7 @@ jobs:
           engine_sha256="$(jq -er '.validationEngine.sha256' .touchstone-source-contract.json)"
           engine_path="$(jq -er '.validationEngine.path' .touchstone-source-contract.json)"
           validator="$RUNNER_TEMP/touchstone-run.sh"
-          curl --fail --silent --show-error --location \
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors \
             "https://raw.githubusercontent.com/autumngarage/touchstone/${engine_revision}/${engine_path}" \
             --output "$validator"
           printf '%s  %s\n' "$engine_sha256" "$validator" | sha256sum --check --strict
@@ -135,7 +135,7 @@ jobs:
           touchstone_revision="57de06355543296be8faf03ecdb24390bcab0a02"
           touchstone_sha256="27d1780d8c81f1817f493890e548a22f810016fdfd99125fa951ea9d5a007bc5"
           validator="$RUNNER_TEMP/touchstone-run.sh"
-          curl --fail --silent --show-error --location \
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors \
             "https://raw.githubusercontent.com/autumngarage/touchstone/${touchstone_revision}/scripts/touchstone-run.sh" \
             --output "$validator"
           printf '%s  %s\n' "$touchstone_sha256" "$validator" | sha256sum --check --strict
@@ -427,7 +427,7 @@ jobs:
           touchstone_revision="57de06355543296be8faf03ecdb24390bcab0a02"
           touchstone_sha256="27d1780d8c81f1817f493890e548a22f810016fdfd99125fa951ea9d5a007bc5"
           validator="$RUNNER_TEMP/touchstone-run.sh"
-          curl --fail --silent --show-error --location \
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors \
             "https://raw.githubusercontent.com/autumngarage/touchstone/${touchstone_revision}/scripts/touchstone-run.sh" \
             --output "$validator"
           printf '%s  %s\n' "$touchstone_sha256" "$validator" | sha256sum --check --strict
